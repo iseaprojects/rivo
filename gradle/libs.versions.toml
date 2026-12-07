@@ -3,7 +3,7 @@
 # Kotlin itself is pinned in the root build file because AGP would otherwise use
 # the KGP it bundles (2.2.10) instead of the newest stable compiler.
 agp = "9.5.1"
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 ksp = "2.3.14"
 composeBom = "2026.09.00"
 coreKtx = "1.19.1"
