@@ -909,3 +909,25 @@ the surfaces are verified.
 
 **Cost.** A surface can only reach what a link can express; the widget cannot show thumbnails
 or durations without a second rendering path.
+
+---
+
+## D49 - Caption sidecars are parsed by a SubtitleExtractor, not SingleSampleMediaSource
+
+**Decision.** `StreamMediaSourceFactory` wraps each `SubtitleConfiguration` in a
+`ProgressiveMediaSource` whose `ExtractorsFactory` returns a `SubtitleExtractor` built from
+`DefaultSubtitleParserFactory`, with the configuration's `Format` passed as the extractor's
+override.
+
+**Why.** Media3 1.11.1 expects text tracks as `application/x-media3-cues`; its legacy decoding
+path is off, so `SingleSampleMediaSource` delivers `application/ttml+xml` samples the renderer
+rejects with `Legacy decoding is disabled` and playback stops. The extractor path is the one
+`DefaultMediaSourceFactory` takes when it parses subtitles during extraction, and it is the
+only supported way to turn a WebVTT, TTML, SRT or ASS sidecar into cues without enabling a
+deprecated decoder. The override format keeps the language, label and selection flags that the
+captions sheet and the track selector read; the factory's own lazy-loading overload that would
+also carry them is package-private, so the format travels through the extractor instead.
+
+**Cost.** A sidecar is fully parsed when its period is loaded rather than sniffed from a
+single sample, and an unsupported MIME type is dropped with a log line instead of surfacing in
+the captions sheet.

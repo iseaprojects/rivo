@@ -1,7 +1,8 @@
 package io.github.iseaprojects.rivo.player
 
 import android.content.Context
-import androidx.media3.common.C
+import android.util.Log
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -13,8 +14,11 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.text.DefaultSubtitleParserFactory
+import androidx.media3.extractor.text.SubtitleExtractor
 import io.github.iseaprojects.rivo.data.extract.DeliveryKind
 
 /**
@@ -34,6 +38,9 @@ import io.github.iseaprojects.rivo.data.extract.DeliveryKind
 class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
 
     private val fallback = DefaultMediaSourceFactory(context)
+
+    /** Parsers for every text format YouTube can hand out; shared because they are stateless. */
+    private val subtitleParsers = DefaultSubtitleParserFactory()
 
     override fun setDrmSessionManagerProvider(
         provider: DrmSessionManagerProvider,
@@ -114,13 +121,16 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
      * the captions sheet listed languages, the chip flipped to `CC es`, and no caption was
      * ever rendered.
      *
-     * The sidecars are `SingleSampleMediaSource`, which is what Media3 1.11.1's own
-     * `DefaultMediaSourceFactory.createMediaSource` constructs for a side-loaded subtitle
-     * (verified in its bytecode: it passes the `SubtitleConfiguration` straight to
-     * `SingleSampleMediaSource.Factory`). The class is deprecated, not broken, so the
-     * warning is suppressed: any replacement would have to come with the default factory.
+     * Each sidecar is a `ProgressiveMediaSource` driven by a `SubtitleExtractor`, which is
+     * the path Media3 1.11.1's own factory takes when it parses subtitles during extraction:
+     * the extractor converts the downloaded file (WebVTT, TTML, SRT, ASS) into
+     * `application/x-media3-cues` samples before they reach the renderer. The older
+     * `SingleSampleMediaSource` route cannot be used with this Media3 version: the text
+     * renderer's legacy decoding is off, so the first TTML sample aborts playback with
+     * "can't handle application/ttml+xml samples". Passing the sidecar format as the
+     * extractor's override keeps the language, label and selection flags that the sheet and
+     * the track selector read.
      */
-    @Suppress("DEPRECATION")
     private fun withSubtitles(
         source: MediaSource,
         mediaItem: MediaItem,
@@ -128,14 +138,37 @@ class StreamMediaSourceFactory(context: Context) : MediaSource.Factory {
     ): MediaSource {
         val configurations = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
         if (configurations.isEmpty()) return source
-        val text = SingleSampleMediaSource.Factory(dataSource)
-        val sidecars = configurations.map { configuration ->
-            text.createMediaSource(configuration, C.TIME_UNSET)
-        }
+        val sidecars = configurations.mapNotNull { subtitleSource(it, dataSource) }
+        if (sidecars.isEmpty()) return source
         return MergingMediaSource(source, *sidecars.toTypedArray())
     }
 
+    private fun subtitleSource(
+        configuration: MediaItem.SubtitleConfiguration,
+        dataSource: DataSource.Factory,
+    ): MediaSource? {
+        val format = Format.Builder()
+            .setSampleMimeType(configuration.mimeType)
+            .setLanguage(configuration.language)
+            .setSelectionFlags(configuration.selectionFlags)
+            .setRoleFlags(configuration.roleFlags)
+            .setLabel(configuration.label)
+            .setId(configuration.id)
+            .build()
+        if (!subtitleParsers.supportsFormat(format)) {
+            // Nothing in media3-extractor can turn this file into cues; attaching it would
+            // only fail at render time, so the other sidecars and the video play without it.
+            Log.w(TAG, "no subtitle parser for ${configuration.mimeType}: ${configuration.uri}")
+            return null
+        }
+        val parser = subtitleParsers.create(format)
+        val extractors = ExtractorsFactory { arrayOf<Extractor>(SubtitleExtractor(parser, format)) }
+        return ProgressiveMediaSource.Factory(dataSource, extractors)
+            .createMediaSource(MediaItem.fromUri(configuration.uri))
+    }
+
     private companion object {
+        const val TAG = "rivo-player"
         /**
          * Browser-like UA: googlevideo rejects some player UAs and the CDN signs the URL
          * for the UA that extracted it, which is what both backends use.

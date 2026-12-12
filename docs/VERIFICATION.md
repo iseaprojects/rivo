@@ -16,9 +16,9 @@ project is unbuilt or stubbed.
 | `:app:assembleFastDebug` | OK - `app-fast-debug.apk`, 28.10 MB |
 | `:app:assembleYtdlpDebug` | OK - `app-ytdlp-debug.apk`, 105.51 MB (CPython + aria2 for 4 ABIs) |
 | `:app:assembleFastRelease` | OK - `app-fast-release.apk`, 4.03 MB (R8 + resource shrinking; 3.82 MB before the 0.8.7-rivo.4 additions) |
-| `:app:testFastDebugUnitTest` | OK - 371 tests, 0 failures, 7 skipped (`RIVO_LIVE` opt-in), 41 suites |
-| `:app:testYtdlpDebugUnitTest` | OK - 371 tests, 0 failures, 7 skipped, 41 suites |
-| `:app:lintFastDebug` | OK - 0 errors, 19 warnings (all intentional, see below) |
+| `:app:testFastDebugUnitTest` | OK - 373 tests, 0 failures, 7 skipped (`RIVO_LIVE` opt-in), 42 suites |
+| `:app:testYtdlpDebugUnitTest` | OK - 373 tests, 0 failures, 7 skipped, 42 suites |
+| `:app:lintFastDebug` | OK - 0 errors, 20 warnings (all intentional, see below) |
 
 `aapt2 dump badging` on the debug APK:
 
@@ -51,7 +51,7 @@ build on current SDKs; these were the concrete incompatibilities, all fixed:
 
 ## Lint
 
-0 errors. The 19 remaining warnings are deliberate and documented in `app/build.gradle.kts`
+0 errors. The 20 remaining warnings are deliberate and documented in `app/build.gradle.kts`
 or the manifest:
 
 - `IntentFilterUniqueDataAttributes` (9) — one `<data>` per scheme+host pair is the correct
@@ -71,9 +71,9 @@ or the manifest:
 - `ReportShortcutUsage` — `ShortcutPublisher` creates dynamic shortcuts but the app has no
   "used" event to report: a shortcut either launches the deep link or is never tapped inside
   this process, so there is nothing to rank.
-- `AndroidGradlePluginVersion` — lint notices that AGP 9.5.2 exists. It is tracked by the
-  Dependabot pull request rather than by editing the version inline, and it disappears once
-  that lands.
+- `AndroidGradlePluginVersion` (2) — lint notices that AGP 9.5.3 and Gradle 9.9.4 exist. Both
+  bumps are tracked by Dependabot pull requests rather than by editing the versions inline, and
+  the warnings disappear once those land.
 
 Components are declared in the manifest by the phase that implements them (player and
 playback service in F5, download service in F6, tile/receiver/widget in F7), so the
@@ -856,9 +856,42 @@ exercised on the emulator at the level stated.
   and not proven to draw. SponsorBlock skipping: the same video has no submitted segments.
   Both would need a title with a caption track and a sponsored segment; the parser and the
   merge ordering are unit-tested (`SponsorBlockClientTest`, `PlaybackCoordinator` review).
+  The caption half of this gap was closed, and the sidecar construction replaced, by the
+  0.8.7-rivo.5 pass below.
 - **Queue durability.** `DownloadStoreTest` now covers a corrupt `queue.json` being moved to
   `queue.json.corrupt` and a directory-in-place-of-file not stranding the queue; the paths are
   not reproducible from the UI without root.
+
+## Caption fix - 0.8.7-rivo.5
+
+The rivo.4 caption fix shipped a broken sidecar: `SingleSampleMediaSource` hands the downloaded
+file's samples to the text renderer with their original MIME type, and Media3 1.11.1 no longer
+decodes those (`Legacy decoding is disabled, can't handle application/ttml+xml samples`). On
+Pixel_8_API_36 with the published rivo.4 build, playing a title that has a caption track logged
+`Playback error` on the first TTML sample and the video stayed at `0:00`; this is why the rivo.4
+section above says rendering was not exercised.
+
+The sidecars are now `ProgressiveMediaSource` + `SubtitleExtractor`, which is the shape
+`DefaultMediaSourceFactory` uses when it parses subtitles during extraction. Verified on
+Pixel_8_API_36 with the rivo.5 debug build and the default `[en, es]` configuration:
+
+| Check | Result |
+| --- | --- |
+| `:app:testFastDebugUnitTest` / `:app:testYtdlpDebugUnitTest` | OK - 373 tests, 0 failures, 7 skipped, 42 suites each |
+| `:app:lintFastDebug` | OK - 0 errors, 20 warnings (the two version notices are Dependabot's) |
+| `:app:assembleFastDebug` / `:app:assembleYtdlpDebug` | OK - 28.10 MB / 105.51 MB |
+| `tools/check_strings.py` | 420 referenced, 543 defined, 0 missing |
+| `Watch` on "Big Buck Bunny" | plays past the first frame; `queue started: 1 items, mode=VIDEO, subtitles=[en, es]`; no `Playback error` in logcat |
+| Captions sheet | `Off` / `English` `en`; picking `English` does not interrupt playback |
+| Cue delivery | a temporary per-tick log of `Player.currentCues` (removed before the commit) reports `cues=1` while dialogue is on screen at `t=51.9 s`, `cues=0` between lines |
+| Unsupported formats | skipped with `rivo-player: no subtitle parser for ...` instead of being attached |
+
+Testability: the source tree is built from Media3 types that need a `Context` and a live player
+to observe cues, and the project has no instrumentation tests, so the rendering half of this fix
+is verified by the device run above rather than by a JVM test. `SubtitleParserCoverageTest` pins
+the other half: the three MIME types `StreamPlanner` can emit (`text/vtt`,
+`application/x-subrip`, `application/ttml+xml`) must each have a parser, and an unknown container
+must be rejected.
 
 ## F8 - Close-out
 
@@ -869,11 +902,11 @@ it does not add behaviour.
   external constraints rather than missing wiring: account feeds need the ytdlp flavor plus
   cookies, Android Auto has no host in the emulator, the yt-dlp in-app update is shipped but
   was not exercised on a device, and extension handlers are declarative by design (D43).
-- **Naming.** The project ships as Rivo (`0.8.7-rivo.4`,
+- **Naming.** The project ships as Rivo (`0.8.7-rivo.5`,
   `io.github.iseaprojects.rivo`, `rivo://`); the upstream yt-x name and repository stay in
   the about screen and README as the credit for the port.
-- **Tests.** 371 unit test cases in 41 suites, 0 failures, 7 opt-in live tests skipped
-  (`RIVO_LIVE=1`), in both flavors. `lintFastDebug` reports 0 errors and 19 justified warnings.
+- **Tests.** 373 unit test cases in 42 suites, 0 failures, 7 opt-in live tests skipped
+  (`RIVO_LIVE=1`), in both flavors. `lintFastDebug` reports 0 errors and 20 justified warnings.
 - **Strings.** `tools/check_strings.py` reports 420 referenced, 543 defined, 0 missing; the
   three lang packs parse as JSON.
 - **Install.** `0.8.7-rivo.2-fast-debug` and `0.8.7-rivo.2-ytdlp-debug` both install
