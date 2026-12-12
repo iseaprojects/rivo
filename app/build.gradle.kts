@@ -15,7 +15,7 @@ plugins {
  *
  * Everything above the VideoExtractor interface is flavor-agnostic.
  */
-val appVersion = "0.8.7-rivo.4"
+val appVersion = "0.8.7-rivo.5"
 
 android {
     namespace = "io.github.iseaprojects.rivo"
@@ -28,7 +28,7 @@ android {
         applicationId = "io.github.iseaprojects.rivo"
         minSdk = 26
         targetSdk = 37
-        versionCode = 807004
+        versionCode = 807005
         versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

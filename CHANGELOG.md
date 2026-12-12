@@ -3,6 +3,22 @@
 All notable changes to Rivo are recorded here. The version keeps the upstream base it was
 ported from (`0.8.7`) plus a Rivo revision.
 
+## 0.8.7-rivo.5 - 2026-12-12
+
+### Fixed
+
+- Playback no longer dies on any video with subtitles configured, which is the default.
+  `0.8.7-rivo.4` merged the caption sidecars as `SingleSampleMediaSource`; Media3 1.11.1 has
+  legacy subtitle decoding switched off, so the first TTML sample stopped the player with
+  `Legacy decoding is disabled, can't handle application/ttml+xml samples (expected
+  application/x-media3-cues)` and the video never played past the first frame. The sidecars are
+  now built the way Media3's own factory builds them when it parses subtitles during
+  extraction: a `ProgressiveMediaSource` with a `SubtitleExtractor` that turns the WebVTT,
+  TTML, SRT or ASS file into `application/x-media3-cues` samples before the renderer sees
+  them. The caption track keeps its language, label and selection flags.
+- A subtitle format no parser understands is skipped with a warning instead of being attached
+  as a track that would fail at render time.
+
 ## 0.8.7-rivo.4 - 2026-11-20
 
 ### Fixed
